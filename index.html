@@ -139,7 +139,7 @@ dl{margin:6px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 
   </div>
   <button class="mode" id="mode" data-act="settings">Checking AI…</button>
   <span class="clock">Demo date <b id="today"></b></span>
-  <button class="btn sm" id="auto" data-act="auto" title="Advance the clock by one day every 2 seconds">Auto clock: off</button>
+  <button class="btn sm" id="auto" data-act="auto" title="Advances one day every 2 seconds, and pauses while the agent works or waits for your approval">Auto clock: off</button>
   <button class="btn sm" data-act="ff">Fast-forward 7 days</button>
 </div></header>
 <main class="wrap">
@@ -335,7 +335,9 @@ function execTool(c,name,a){
     return{result:'recorded'};
   case'draft_letter':{const complaint=a.kind==='complaint',to=complaint?c.level+1:c.level;
     if(to>=LEVELS.length){log(c,'agent','No higher level left',`All escalation levels have been used.`,name);return{result:{error:'No higher escalation level. Tell the patient to consider a consumer forum or lawyer, then close_case.'}}}
-    c.pending={kind:a.kind,to,subject:unmask(c,a.subject),body:unmask(c,a.body),cited:(a.cited_clauses||[]).map(String)};
+    const cited=(a.cited_clauses||[]).map(x=>String(x).replace(/^\s*clause\s*/i,'').trim()).filter(Boolean);
+    const chunks=policyChunks(c);cited.forEach(n=>{const ch=chunks.find(x=>x.clause===n);if(ch&&!c.clauses.some(x=>x.clause===n))c.clauses.push({clause:ch.clause,text:ch.text})});
+    c.pending={kind:a.kind,to,subject:unmask(c,a.subject),body:unmask(c,a.body),cited};
     c.cited=[...new Set([...c.cited,...c.pending.cited])];
     log(c,'agent',complaint?'Drafted a complaint to '+LEVELS[to]:'Drafted an appeal to '+LEVELS[to],reason+'\nWaiting for your approval before sending.',name);
     return{result:'Draft saved. Waiting for the patient to approve. Stop now.',stop:true}}
@@ -512,7 +514,8 @@ async function insurerReply(text){
   const masked=mask(c,text).text;
   agentEvent(c,'reply',`New email from ${from}${hits.length?' (SECURITY: flagged as a possible manipulation attempt)':''}:\n<email from="${from}" trust="untrusted-data">\n${masked}\n</email>`,{text,flagged:hits.length>0});
 }
-function tick(n){
+function tick(n,auto){
+  if(auto&&cases.some(c=>c.busy||c.pending))return;
   day+=n;
   cases.forEach(c=>{if(c.followUp&&day>=c.followUp.due&&!c.busy&&!c.pending&&!c.closed){const from=c.followUp.from;c.followUp=null;
     agentEvent(c,'followup',`Follow-up check: ${day-from} days since the last message to ${LEVELS[c.level]} and no reply. Reminders already sent to this recipient: ${c.reminders}.`,{from})}});
@@ -604,7 +607,7 @@ document.addEventListener('click',async e=>{
   else if(a==='redraft')reject(c);
   else if(a==='retry'&&c&&c.retry){const r=c.retry;c.retry=null;if(!c.started)c.started=true;agentEvent(c,r.type,r.text,r.data)}
   else if(a==='ff')tick(7);
-  else if(a==='auto'){if(autoT){clearInterval(autoT);autoT=null}else autoT=setInterval(()=>tick(1),2000);b.textContent='Auto clock: '+(autoT?'on':'off');b.classList.toggle('on',!!autoT)}
+  else if(a==='auto'){if(autoT){clearInterval(autoT);autoT=null}else autoT=setInterval(()=>tick(1,true),2000);b.textContent='Auto clock: '+(autoT?'on':'off');b.classList.toggle('on',!!autoT)}
   else if(a==='msg'){msgSel=b.dataset.id;render()}
   else if(a==='quick'){const q=QUICK.find(x=>x[0]===b.dataset.k);const t=document.getElementById('reply');if(q&&t){t.value=q[2];t.focus()}}
   else if(a==='sendreply'){const t=document.getElementById('reply');if(t&&t.value.trim())insurerReply(t.value.trim())}
